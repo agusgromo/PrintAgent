@@ -76,6 +76,9 @@ public class Worker(ILogger<Worker> logger, MedpointeService medpointeService, I
             port = newPort;
             medpointeService.Port = newPort;
             logger.LogInformation("Medpointe port changed to {Port}.", port);
+            // The no-printer warning is logged only when the state changes, so repeat it here.
+            if (printersReady == false)
+                logger.LogWarning("Still no usable local printers available. PrintAgent will not check the Medpointe queue on port {Port} until one is available.", port);
         }
         catch (JsonException exception)
         {

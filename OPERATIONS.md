@@ -2,9 +2,7 @@
 
 ## Build installers
 
-Merge the changes into the repository's main branch, then run **Actions → Build macOS installers → Run workflow** on GitHub. Download the `PrintAgent-macOS-installers` artifact and extract `PrintAgent-Setup-Mac-osx-arm64.dmg` for Apple Silicon or `PrintAgent-Setup-Mac-osx-x64.dmg` for Intel. The workflow uses a macOS runner and .NET 10; it does not require your own Mac or Apple credentials. You can also run `sh package-mac.sh` on a Mac with the .NET 10 SDK.
-
-On Windows, run `dotnet publish -c Release -r win-x64`, then `ISCC.exe install-windows.iss` with Inno Setup 6 or 7. The result is `artifacts/PrintAgent-Setup-Windows.exe`. [Commercial use of Inno Setup requires a license](https://jrsoftware.org/ishelp/topic_purchase.htm).
+See [Build the installers](README.md#build-the-installers) in the README.
 
 ## Install and configure
 

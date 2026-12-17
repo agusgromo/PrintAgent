@@ -16,10 +16,30 @@ stop_agent() {
 
 show_logs() {
     if [ -f "$target/Logs/printagent.log" ]; then
-        tail -n 600 "$target/Logs/printagent.log" > "$target/Logs/recent.log"
-        open -a TextEdit "$target/Logs/recent.log"
+        # Terminal shows the end of the log and follows new lines, like the Windows log window.
+        viewer="$target/Logs/View PrintAgent logs.command"
+        cat > "$viewer" <<'VIEWER'
+#!/bin/sh
+printf '\033]0;PrintAgent logs\007'
+clear
+echo "PrintAgent logs - new lines appear automatically. Close this window when done."
+echo
+exec tail -n 600 -F "$(dirname "$0")/printagent.log"
+VIEWER
+        chmod +x "$viewer"
+        rm -f "$target/Logs/recent.log"
+        open -a Terminal "$viewer"
     else
         osascript -e 'display alert "No PrintAgent logs are available yet."'
+    fi
+}
+
+show_printers() {
+    mkdir -p "$target/Logs"
+    if "$target/PrintAgent" --printers > "$target/Logs/printers.txt" 2>&1; then
+        open -a TextEdit "$target/Logs/printers.txt"
+    else
+        osascript -e 'display alert "Unable to check printers."'
     fi
 }
 
@@ -72,8 +92,9 @@ if [ -f "$target/PrintAgent" ]; then
         exit 0
     fi
     if [ "$action" = "Support" ]; then
-        option=$(osascript -e 'set selectedOption to choose from list {"Change port", "View logs", "Open downloads"} with prompt "What would you like to do?" default items {"Change port"}' -e 'if selectedOption is false then return ""' -e 'return item 1 of selectedOption') || exit 0
+        option=$(osascript -e 'set selectedOption to choose from list {"Change port", "View logs", "View printers", "Open downloads"} with prompt "What would you like to do?" default items {"Change port"}' -e 'if selectedOption is false then return ""' -e 'return item 1 of selectedOption') || exit 0
         if [ "$option" = "View logs" ]; then show_logs; fi
+        if [ "$option" = "View printers" ]; then show_printers; fi
         if [ "$option" = "Change port" ]; then configure_port; fi
         if [ "$option" = "Open downloads" ]; then open_downloads; fi
         exit 0
@@ -106,4 +127,4 @@ PLIST
 launchctl bootstrap "$service" "$plist"
 if [ "$bundle" != "$setup" ]; then ditto "$bundle" "$setup"; fi
 if [ "$new_install" = yes ]; then configure_port; fi
-osascript -e 'display alert "PrintAgent installed" message "Open PrintAgent Setup.app in Applications to view logs, open downloads, or change the port."'
+osascript -e 'display alert "PrintAgent installed" message "Open PrintAgent Setup.app in Applications to view logs and printers, open downloads, or change the port."'

@@ -21,7 +21,7 @@ $workerErrorShown = $false
 function Find-Worker {
     $sessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
     $running = Get-CimInstance Win32_Process -Filter "Name = 'PrintAgent.exe'" |
-        Where-Object { $_.ExecutablePath -eq $workerPath -and $_.SessionId -eq $sessionId } | Select-Object -First 1
+        Where-Object { $_.ExecutablePath -eq $workerPath -and $_.SessionId -eq $sessionId -and $_.CommandLine -notlike '*--printers*' } | Select-Object -First 1
     if ($running) { return [System.Diagnostics.Process]::GetProcessById($running.ProcessId) }
     return $null
 }
@@ -92,7 +92,7 @@ function Open-Downloads {
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'PrintAgent - Support'
-$form.SetBounds(0, 0, 380, 225)
+$form.SetBounds(0, 0, 380, 270)
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
@@ -179,6 +179,7 @@ function Refresh-Logs {
         $script:logVersion = 'missing'
     }
     $logsText.SelectionStart = $logsText.TextLength
+    $logsText.SelectionLength = 0
     $logsText.ScrollToCaret()
 }
 $logsTimer.Add_Tick({ Refresh-Logs })
@@ -189,15 +190,17 @@ $pauseButton.Add_Click({
 $logsForm.Add_FormClosing({ param($sender, $eventArgs) $eventArgs.Cancel = $true; $logsForm.Hide(); $logsTimer.Stop() })
 
 function Show-Logs {
-    if (-not $logsForm.Visible) {
+    $opening = -not $logsForm.Visible
+    if ($opening) { $logsForm.Show() }
+    $logsForm.WindowState = 'Normal'
+    $logsForm.Activate()
+    if ($opening) {
+        # Load after the window is visible; scrolling a hidden text box has no effect.
         $script:logVersion = ''
         Refresh-Logs
         $pauseButton.Text = 'Pause'
         $logsTimer.Start()
-        $logsForm.Show()
     }
-    $logsForm.WindowState = 'Normal'
-    $logsForm.Activate()
 }
 $logsButton.Add_Click({ Show-Logs })
 $form.Controls.Add($logsButton)
@@ -208,9 +211,68 @@ $downloadsButton.SetBounds(185, 95, 155, 30)
 $downloadsButton.Add_Click({ Open-Downloads })
 $form.Controls.Add($downloadsButton)
 
+$printersButton = New-Object System.Windows.Forms.Button
+$printersButton.Text = 'View printers'
+$printersButton.SetBounds(20, 140, 320, 30)
+$printersForm = New-Object System.Windows.Forms.Form
+$printersForm.Text = 'PrintAgent - Printers'
+$printersForm.SetBounds(0, 0, 800, 450)
+$printersForm.StartPosition = 'CenterScreen'
+$printersText = New-Object System.Windows.Forms.TextBox
+$printersText.Multiline = $true
+$printersText.ReadOnly = $true
+$printersText.ScrollBars = 'Both'
+$printersText.WordWrap = $false
+$printersText.Dock = 'Fill'
+$printersText.Font = [System.Drawing.Font]::new('Consolas', 9)
+$printersForm.Controls.Add($printersText)
+$refreshPrintersButton = New-Object System.Windows.Forms.Button
+$refreshPrintersButton.Text = 'Refresh'
+$refreshPrintersButton.Dock = 'Bottom'
+$printersForm.Controls.Add($refreshPrintersButton)
+$printersForm.Add_FormClosing({ param($sender, $eventArgs) $eventArgs.Cancel = $true; $printersForm.Hide() })
+
+function Refresh-Printers {
+    $printersText.Text = 'Checking printers and the Medpointe server...'
+    $printersText.Refresh()
+    $printersForm.UseWaitCursor = $true
+    $process = $null
+    try {
+        $startInfo = [System.Diagnostics.ProcessStartInfo]::new($workerPath)
+        $startInfo.Arguments = '--printers'
+        $startInfo.WorkingDirectory = $directory
+        $startInfo.UseShellExecute = $false
+        $startInfo.CreateNoWindow = $true
+        $startInfo.RedirectStandardOutput = $true
+        $startInfo.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        $process = [System.Diagnostics.Process]::Start($startInfo)
+        $output = $process.StandardOutput.ReadToEnd()
+        $process.WaitForExit()
+        if ([string]::IsNullOrWhiteSpace($output)) { throw "PrintAgent.exe returned no information (exit code $($process.ExitCode))." }
+        $printersText.Text = $output.TrimEnd() -replace "`r?`n", "`r`n"
+    }
+    catch { $printersText.Text = "Unable to check printers: $($_.Exception.Message)" }
+    finally {
+        if ($process) { $process.Dispose() }
+        $printersForm.UseWaitCursor = $false
+    }
+    $printersText.SelectionStart = 0
+    $printersText.SelectionLength = 0
+}
+$refreshPrintersButton.Add_Click({ Refresh-Printers })
+
+function Show-Printers {
+    if (-not $printersForm.Visible) { $printersForm.Show() }
+    $printersForm.WindowState = 'Normal'
+    $printersForm.Activate()
+    Refresh-Printers
+}
+$printersButton.Add_Click({ Show-Printers })
+$form.Controls.Add($printersButton)
+
 $closeButton = New-Object System.Windows.Forms.Button
 $closeButton.Text = 'Close'
-$closeButton.SetBounds(20, 140, 320, 30)
+$closeButton.SetBounds(20, 185, 320, 30)
 $closeButton.Add_Click({ $form.Close() })
 $form.Controls.Add($closeButton)
 
@@ -218,6 +280,7 @@ $context = [System.Windows.Forms.ApplicationContext]::new()
 $menu = [System.Windows.Forms.ContextMenuStrip]::new()
 $menu.Items.Add('Configure port').Add_Click({ Show-Settings })
 $menu.Items.Add('View logs').Add_Click({ Show-Logs })
+$menu.Items.Add('View printers').Add_Click({ Show-Printers })
 $menu.Items.Add('Open downloads').Add_Click({ Open-Downloads })
 $menu.Items.Add('Exit PrintAgent').Add_Click({ $context.ExitThread() })
 $tray = [System.Windows.Forms.NotifyIcon]::new()
@@ -255,6 +318,7 @@ finally {
     $tray.Dispose()
     $menu.Dispose()
     $logsForm.Dispose()
+    $printersForm.Dispose()
     $form.Dispose()
     $mutex.ReleaseMutex()
     $mutex.Dispose()

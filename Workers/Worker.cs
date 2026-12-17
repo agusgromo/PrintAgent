@@ -1,6 +1,4 @@
-using System.Diagnostics;
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
 using PrintAgent.Models;
 using PrintAgent.Services;
@@ -16,6 +14,7 @@ public class Worker(ILogger<Worker> logger, MedpointeService medpointeService, I
     private HashSet<string> availablePrinters = new(StringComparer.OrdinalIgnoreCase);
     private DateTimeOffset nextPrinterRefresh;
     private bool? printersReady;
+    private string? printerSummary;
     private bool? pdfReady;
     private int port;
     private string? lastSettings;
@@ -99,9 +98,14 @@ public class Worker(ILogger<Worker> logger, MedpointeService medpointeService, I
         {
             try
             {
-                availablePrinters = await GetAvailablePrinters(cancellationToken);
+                List<LocalPrinter> localPrinters = await PrinterDiscovery.GetPrinters(cancellationToken);
+                string summary = PrinterDiscovery.Summary(localPrinters);
+                if (summary != printerSummary) logger.LogInformation("Local printers: {Summary}.", summary);
+                printerSummary = summary;
+                availablePrinters = new(localPrinters.Where(printer => printer.Usable).Select(printer => printer.Name), StringComparer.OrdinalIgnoreCase);
                 bool ready = availablePrinters.Count > 0;
-                if (ready != printersReady) logger.LogInformation(ready ? "Usable local printers are available." : "No usable local printers are available. Print jobs will wait.");
+                if (ready && printersReady != true) logger.LogInformation("Usable local printers are available.");
+                if (!ready && printersReady != false) logger.LogWarning("No usable local printers are available. PrintAgent will not check the Medpointe queue until one is available.");
                 printersReady = ready;
             }
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
@@ -240,45 +244,4 @@ public class Worker(ILogger<Worker> logger, MedpointeService medpointeService, I
     private string JobPath(string id) => Path.Combine(JobsDirectory, Uri.EscapeDataString(id) + PendingSuffix);
 
     private string SubmittedPath(string id) => Path.Combine(JobsDirectory, Uri.EscapeDataString(id) + SubmittedSuffix);
-
-    private static async Task<HashSet<string>> GetAvailablePrinters(CancellationToken cancellationToken)
-    {
-        bool windows = OperatingSystem.IsWindows();
-        ProcessStartInfo startInfo = new(windows ? "powershell.exe" : "/usr/bin/lpstat")
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            CreateNoWindow = true
-        };
-
-        if (windows)
-        {
-            startInfo.ArgumentList.Add("-NoProfile");
-            startInfo.ArgumentList.Add("-Command");
-            startInfo.ArgumentList.Add("$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Printer | Where-Object { -not $_.WorkOffline -and $_.PrinterStatus -notin 6,7 -and $_.PortName -notin 'PORTPROMPT:', 'FILE:' } | Select-Object -ExpandProperty Name");
-            startInfo.StandardOutputEncoding = Encoding.UTF8;
-        }
-        else
-        {
-            startInfo.ArgumentList.Add("-p");
-            startInfo.Environment["LC_ALL"] = "C";
-        }
-
-        using Process process = Process.Start(startInfo)!;
-        Task<string> output = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken);
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException("Unable to check local printers.");
-
-        HashSet<string> printers = new(StringComparer.OrdinalIgnoreCase);
-        foreach (string line in (await output).Split('\n', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (windows)
-                printers.Add(line.Trim());
-            else if (line.StartsWith("printer ") && line.Contains(" enabled "))
-                printers.Add(line[8..].Split(' ', 2)[0]);
-        }
-
-        return printers;
-    }
 }

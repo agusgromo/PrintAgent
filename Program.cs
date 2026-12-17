@@ -2,6 +2,7 @@ using PrintAgent;
 using PrintAgent.Services;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Diagnostics;
 using System.Globalization;
 
@@ -10,6 +11,21 @@ CultureInfo.CurrentUICulture = english;
 CultureInfo.DefaultThreadCurrentUICulture = english;
 
 bool packaged = !File.Exists(Path.Combine(AppContext.BaseDirectory, "PrintAgent.dll"));
+if (args.Length > 0 && args[0] == "--printers")
+{
+    string contentRoot = packaged ? AppContext.BaseDirectory : Directory.GetCurrentDirectory();
+    using HttpClient reportClient = new() { Timeout = TimeSpan.FromSeconds(15) };
+    MedpointeService reportService = new(reportClient, NullLogger<MedpointeService>.Instance,
+        new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { ContentRootPath = contentRoot });
+    string report = await PrinterDiscovery.BuildReport(Path.Combine(contentRoot, "appsettings.json"), (port, cancellationToken) =>
+    {
+        reportService.Port = port;
+        return reportService.GetPrintQueue(cancellationToken);
+    }, CancellationToken.None);
+    using Stream output = Console.OpenStandardOutput();
+    output.Write(new System.Text.UTF8Encoding(false).GetBytes(report));
+    return;
+}
 if (packaged && OperatingSystem.IsWindows() && args.Length > 0 && args[0] == "--tray")
 {
     ProcessStartInfo startInfo = new(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
